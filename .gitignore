@@ -1,0 +1,41 @@
+# Dependencies
+node_modules/
+app/node_modules/
+
+# Expo
+app/.expo/
+app/dist/
+app/web-build/
+app/*.jks
+app/*.p8
+app/*.p12
+app/*.key
+app/*.mobileprovision
+app/.expo-shared/
+
+# Native (not used in this managed-workflow project, ignored defensively)
+app/android/
+app/ios/
+
+# Env
+.env
+.env.local
+app/.env
+app/.env.local
+
+# Firebase emulator data / logs
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+pubsub-debug.log
+.firebase/
+emulator-data/
+*.log
+
+# Editors / OS
+.DS_Store
+.vscode/
+Thumbs.db
+
+# Test / coverage
+coverage/

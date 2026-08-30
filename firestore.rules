@@ -1,0 +1,97 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---- users/{uid} -----------------------------------------------------
+    // A user profile stores { email, role: 'rider' | 'driver', createdAt }.
+    // Only the owner may ever read or write their own profile document.
+    // No one can read someone else's profile, and no one can forge another
+    // user's uid into a profile document (the doc id must equal the auth uid).
+    match /users/{userId} {
+      allow read: if request.auth != null && request.auth.uid == userId;
+
+      allow create: if request.auth != null
+                    && request.auth.uid == userId
+                    && request.resource.data.role in ['rider', 'driver'];
+
+      // Role is immutable after creation; only non-identity fields may change.
+      allow update: if request.auth != null
+                    && request.auth.uid == userId
+                    && request.resource.data.role == resource.data.role;
+
+      allow delete: if false;
+    }
+
+    // ---- rides/{rideId} ----------------------------------------------------
+    // { riderId, driverId, status: 'requested'|'claimed'|'completed',
+    //   pickup, dropoff, createdAt, claimedAt, completedAt }
+    match /rides/{rideId} {
+
+      // Read access:
+      //  - a get() on a document that doesn't exist is let through (so a
+      //    missing ride resolves as "not found" rather than an opaque
+      //    permission-denied evaluation error - resource is null and there
+      //    is nothing to leak)
+      //  - the rider who owns the ride
+      //  - the driver it has been assigned to
+      //  - any signed-in driver may see rides that are still 'requested'
+      //    (needed to populate the "available rides" list before claiming)
+      //
+      // Deliberately NOT covered: a driver who is neither the rider nor the
+      // assigned driver reading a ride that has moved past 'requested'. A
+      // losing driver's claimRide() transaction retries its tx.get() after
+      // losing the race, and that retry lands right here and is denied -
+      // claimRide() in rideClaim.js treats that permission-denied as the
+      // "someone else already claimed it" signal. That is not a workaround;
+      // it is the correct privacy behavior (an unrelated driver has no
+      // business reading a ride once it is no longer up for grabs) and it
+      // happens to be exactly the information a losing claimant needs.
+      allow read: if request.auth != null
+                  && (
+                       resource == null ||
+                       request.auth.uid == resource.data.riderId ||
+                       request.auth.uid == resource.data.driverId ||
+                       resource.data.status == 'requested'
+                     );
+
+      // A rider may only create a ride for themselves, unclaimed, in the
+      // 'requested' state. driverId must start out null.
+      allow create: if request.auth != null
+                    && request.auth.uid == request.resource.data.riderId
+                    && request.resource.data.status == 'requested'
+                    && request.resource.data.driverId == null;
+
+      // Updates are restricted to exactly two legitimate transitions.
+      // This is the rules-layer mirror of the atomic claimRide() transaction:
+      // even a client that bypasses the app's transaction logic and issues a
+      // raw write cannot claim a ride that is not currently 'requested', and
+      // cannot claim/complete a ride on someone else's behalf.
+      allow update: if request.auth != null && (
+        // 1) Driver claims an unclaimed, requested ride.
+        (
+          resource.data.status == 'requested' &&
+          resource.data.driverId == null &&
+          request.resource.data.status == 'claimed' &&
+          request.resource.data.driverId == request.auth.uid &&
+          request.resource.data.riderId == resource.data.riderId &&
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['status', 'driverId', 'claimedAt'])
+        )
+        ||
+        // 2) The assigned driver marks their claimed ride completed.
+        (
+          resource.data.status == 'claimed' &&
+          resource.data.driverId == request.auth.uid &&
+          request.resource.data.status == 'completed' &&
+          request.resource.data.driverId == resource.data.driverId &&
+          request.resource.data.riderId == resource.data.riderId &&
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['status', 'completedAt'])
+        )
+      );
+
+      allow delete: if false;
+    }
+  }
+}

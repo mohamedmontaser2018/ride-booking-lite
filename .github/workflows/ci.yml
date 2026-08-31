@@ -13,7 +13,12 @@ jobs:
         with:
           node-version: '20'
           cache: 'npm'
-      # ubuntu-latest ships a JDK, which the Firebase Local Emulator Suite needs.
+      # firebase-tools requires JDK 21+ for the emulators; ubuntu-latest's
+      # preinstalled JDK is older, so install a compatible one explicitly.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
       - name: Install dependencies
         run: npm ci
       - name: Run tests against Firebase emulators
